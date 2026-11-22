@@ -31,10 +31,10 @@ busybox_works() {
 
 bb=/tmp/busybox-static
 if ! busybox_works $bb; then
-    echo "busybox-static does not run on this recovery's kernel, looking for the recovery's busybox"
+    ui_print "busybox-static does not run on this recovery's kernel, looking for the recovery's busybox"
     for cand in /sbin/busybox /system/bin/busybox /sbin/busybox.static; do
         if [ -x $cand ] && busybox_works $cand; then
-            echo "Using $cand"
+            ui_print "Using $cand"
             bb=$cand
             break
         fi
@@ -44,18 +44,18 @@ fi
 backup() {
     mkdir -p $backup_dir
     if [ -d $2 ]; then
-        echo "Removing previous backout of $1"
+        ui_print "Removing previous backout of $1"
         rm -rf $2
     fi
     if [ -d $1 ]; then
-        echo "Backing up $1 to $2"
+        ui_print "Backing up $1 to $2"
         mv $1 $2
     fi
 }
 
 restore() {
     if [ -d $2 ]; then
-        echo "Restoring $1 from $2"
+        ui_print "Restoring $1 from $2"
         rm -rf $1
         mv $2 $1
     fi
@@ -65,7 +65,7 @@ cleanup_artifacts() {
     # Before we switched to LuneOS as distro name it was simply webOS and therefore remove
     # the old directory to not take too much of the internal memory for unused things.
     if [ -d /data/webos ] ; then
-        echo "Removing unused /data/webos directory"
+        ui_print "Removing unused /data/webos directory"
         rm -rf /data/webos
     fi
 }
@@ -87,15 +87,15 @@ data_free_kb() {
 # that /data is not left full. The exit status makes the updater abort before it
 # flashes a kernel that would not match the rootfs.
 fail() {
-    echo "ERROR: $*"
+    ui_print "ERROR: $*"
     rm -rf $tmp_extract $tmp_extract-failed
     rm -f $tarball
     if [ -d $target_dir ]; then
-        echo "The previous LuneOS installation in $target_dir was left as it was."
+        ui_print "The previous LuneOS installation in $target_dir was left as it was."
     else
-        echo "There is no LuneOS installation on this device any more. Fix the problem above and flash again."
+        ui_print "There is no LuneOS installation on this device any more. Fix the problem above and flash again."
     fi
-    echo "LuneOS was NOT installed."
+    ui_print "LuneOS was NOT installed."
     exit 1
 }
 
@@ -131,7 +131,7 @@ find_loader() {
 extract_with_rootfs_busybox() {
     loader=$(find_loader "$1") || return 1
     [ -f "$1/bin/busybox.nosuid" ] || return 1
-    echo "Trying with the busybox from $1"
+    ui_print "Trying with the busybox from $1"
     (
         export LD_LIBRARY_PATH="$1/lib/"
         extract_with "$loader" "$1/bin/busybox.nosuid"
@@ -145,12 +145,12 @@ extract_with_rootfs_busybox() {
 check_space() {
     size=$(cat $size_file 2>/dev/null)
     if ! is_number "$size"; then
-        echo "No rootfs size in the package, skipping the free space check"
+        ui_print "No rootfs size in the package, skipping the free space check"
         return 0
     fi
     free=$(data_free_kb)
     if ! is_number "$free"; then
-        echo "Could not read the free space on /data, skipping the free space check"
+        ui_print "Could not read the free space on /data, skipping the free space check"
         return 0
     fi
     # 10% on top, for the filesystem's own metadata and the estimate's error
@@ -160,13 +160,13 @@ check_space() {
         old=$($bb du -sk $target_dir | $bb awk '{ print $1 }')
         is_number "$old" || old=0
     fi
-    echo "Space on /data: $((free / 1024)) MB free, the new rootfs needs $((need / 1024)) MB, the old one takes $((old / 1024)) MB"
+    ui_print "Space on /data: $((free / 1024)) MB free, the new rootfs needs $((need / 1024)) MB, the old one takes $((old / 1024)) MB"
 
     if [ "$need" -le "$free" ]; then
         return 0
     fi
     if [ $need -le $((free + old)) ]; then
-        echo "Not enough space to keep the old rootfs while unpacking, removing $target_dir first"
+        ui_print "Not enough space to keep the old rootfs while unpacking, removing $target_dir first"
         rm -rf $target_dir
         return 0
     fi
@@ -174,24 +174,24 @@ check_space() {
 }
 
 deploy_luneos() {
-    echo "Cleaning up left over artifacts ..."
+    ui_print "Cleaning up left over artifacts ..."
     cleanup_artifacts
     rm -rf $tmp_extract $tmp_extract-failed
 
-    echo "Deploying LuneOS ..."
+    ui_print "Deploying LuneOS ..."
     check_space
 
-    echo "Extracting $tarball to $tmp_extract"
+    ui_print "Extracting $tarball to $tmp_extract"
     if ! extract_with $bb; then
         if out_of_space; then
             if [ ! -d $target_dir ]; then
                 fail "Ran out of space on /data while unpacking the rootfs."
             fi
-            echo "Ran out of space with the old rootfs still in place, removing $target_dir and trying again"
+            ui_print "Ran out of space with the old rootfs still in place, removing $target_dir and trying again"
             rm -rf $tmp_extract $target_dir
             extract_with $bb || fail "Ran out of space on /data while unpacking the rootfs, even with the old rootfs removed."
         else
-            echo "Failed to extract LuneOS with $bb, trying the busybox of a LuneOS rootfs instead"
+            ui_print "Failed to extract LuneOS with $bb, trying the busybox of a LuneOS rootfs instead"
             # A partial unpack may already hold a working busybox
             rm -rf $tmp_extract-failed
             mv $tmp_extract $tmp_extract-failed
@@ -203,7 +203,7 @@ deploy_luneos() {
         fi
     fi
 
-    echo "Removing $tarball"
+    ui_print "Removing $tarball"
     rm $tarball
     if [ -d $target_dir ]; then
         echo "Removing old $target_dir"
@@ -222,12 +222,12 @@ deploy_luneos() {
 
     # Only after the new rootfs is in place, so that a failed install leaves the
     # old one as it was
-    echo "Remove firstboot flag"
+    ui_print "Remove firstboot flag"
     if [ -f /data/luneos-data/.firstboot_done ]; then
         rm -f /data/luneos-data/.firstboot_done
     fi
 
-    echo "Done with deploying LuneOS!!!"
+    ui_print "Done with deploying LuneOS!!!"
 }
 
 deploy_luneos
