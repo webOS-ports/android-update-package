@@ -94,7 +94,7 @@ image_info() {
 # leaves a mark instead.
 write_entry() {
     { unzip -p "$ZIP" "$1" 2>>"$LOG" || : > "$FAILED"; } |
-        dd of="$part" bs=1048576 seek="$2" conv=notrunc 2>>"$LOG"
+        dd of="$part" bs=1048576 seek="$2" 2>>"$LOG"
     [ ! -e "$FAILED" ] || die "cannot unpack $1 from the package"
 }
 
