@@ -135,7 +135,7 @@ ui_print "Welcome to the LuneOS RootFS Updater"
 ui_print "====================================="
 
 # first, define device specific variables
-unzip -p "$ZIP" META-INF/com/google/android/machine-setup.inc > /tmp/machine-setup.inc 2>"$LOG" || die "cannot read the package"
+unzip -p "$ZIP" machine-setup.inc > /tmp/machine-setup.inc 2>"$LOG" || die "cannot read the package"
 [ -s /tmp/machine-setup.inc ] || die "could not extract machine-setup.inc"
 source /tmp/machine-setup.inc
 
