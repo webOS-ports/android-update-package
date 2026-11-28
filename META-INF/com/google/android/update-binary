@@ -165,9 +165,15 @@ ui_print "Mounting userdata partition..."
 mount /data || /usr/bin/mount -t ext4 /dev/block/by-name/userdata /data || die "Cannot mount /data, exiting without flashing anything."
 if grep -q ' /data ' /proc/mounts; then
     for image in rootfs android-rootfs; do
-      file_in_zip "$image.img" || continue
-      ui_print "Extracting: $image..."
-      unzip -o "$ZIP" $image.img -d /data 2>>"$LOG" || ui_print "cannot unpack $image from the package"
+      if file_in_zip "$image.img" ; then
+        ui_print "Extracting: $image..."
+        unzip -o "$ZIP" $image.img -d /data 2>>"$LOG" || ui_print "cannot unpack $image from the package"
+      elif file_in_zip "$image.img.gz" ; then
+        ui_print "Extracting: gzipped $image..."
+        unzip -o "$ZIP" $image.img.gz -d /data 2>>"$LOG" || ui_print "cannot unpack $image from the package"
+        ui_print "Uncompressing gzipped $image..."
+        gunzip /data/$image.img.gz || ui_print "Uncompressing $image failed"
+      fi
     done
 fi
 
