@@ -72,7 +72,7 @@ partition_of() {
 }
 
 file_in_zip() {
-  unzip -l "$SUMS" "$1" > /dev/null && return 0
+  unzip -lq "$ZIP" "$1" | grep -q "$1" && return 0
   return 1
 }
 
@@ -136,7 +136,7 @@ ui_print "Welcome to the LuneOS RootFS Updater"
 ui_print "====================================="
 
 # first, define device specific variables
-unzip -p "$ZIP" machine-setup.inc > /tmp/machine-setup.inc 2>"$LOG" || die "cannot read the package"
+package_extract_file "machine-setup.inc" "/tmp" 0 0 0755
 [ -s /tmp/machine-setup.inc ] || die "could not extract machine-setup.inc"
 source /tmp/machine-setup.inc
 
@@ -146,6 +146,8 @@ show_progress 1.000000 180
 
 SLOT=$(getprop ro.boot.slot_suffix)
 [ -n "$SLOT" ] && ui_print "Active slot: $SLOT"
+
+package_extract_file "luneos-sha256sums" "/tmp" 0 0 0755
 
 rm -f "$LOG" "$FAILED"
 unzip -p "$ZIP" SHA256SUMS > "$SUMS" 2>"$LOG" || die "cannot read the package"
@@ -157,15 +159,19 @@ for image in vbmeta boot init_boot; do
     check_image "$image"
 done
 
-# start from a clean state
-if grep -q ' /data ' /proc/mounts; then
-    umount /data || die "cannot unmount /data"
+set_progress 0.100000
+
+ui_print "Mounting userdata partition if needed"
+if ! grep -q ' /data ' /proc/mounts; then
+  mount /data || /usr/bin/mount -t ext4 /dev/block/by-name/userdata /data || die "Cannot mount /data, exiting without flashing anything."
 fi
 
-ui_print "Mounting userdata partition..."
-mount /data || /usr/bin/mount -t ext4 /dev/block/by-name/userdata /data || die "Cannot mount /data, exiting without flashing anything."
+set_progress 0.300000
+
+ui_print "Deploying LuneOS..."
 if grep -q ' /data ' /proc/mounts; then
     for image in rootfs android-rootfs; do
+      rm -f /data/$image.img /data/$image.img.gz
       if file_in_zip "$image.img" ; then
         ui_print "Extracting: $image..."
         unzip -o "$ZIP" $image.img -d /data 2>>"$LOG" || ui_print "cannot unpack $image from the package"
@@ -178,19 +184,12 @@ if grep -q ' /data ' /proc/mounts; then
     done
 fi
 
-fi || die "Cannot mount /data, exiting without flashing anything."
-set_progress 0.100000
-
-ui_print "Copying the LuneOS rootfs tarball...";
-file_in_zip "webos-rootfs.tar.gz" && package_extract_file "webos-rootfs.tar.gz" "/data" 0 0 0644
-package_extract_file "luneos-sha256sums" "/tmp" 0 0 0755
-package_extract_file "busybox-static" "/tmp" 0 0 0755
-package_extract_file "webos_deploy.sh" "/tmp" 0 0 0755
-set_progress 0.300000
-
-ui_print "Deploying LuneOS..."
-# source the shell script, so that it inherits the ui_print function
+# USELESS ? source the shell script, so that it inherits the ui_print function
 if [ file_in_zip "webos-rootfs.tar.gz" ]; then
+  ui_print "Copying the LuneOS rootfs tarball...";
+  package_extract_file "busybox-static" "/tmp" 0 0 0755
+  package_extract_file "webos_deploy.sh" "/tmp" 0 0 0755
+  package_extract_file "webos-rootfs.tar.gz" "/data" 0 0 0644
   . /tmp/webos_deploy.sh
 fi
 set_progress 0.700000
@@ -200,11 +199,15 @@ set_progress 0.700000
 for image in vbmeta boot init_boot; do
     file_in_zip "$image.img" || continue
 		ui_print "Flashing $image ..."
-		package_extract_file "$image.img" "/tmp" 0 0 644
     flash_image "$image"
 done
 
 set_progress 0.900000
+
+ui_print "Cleanup old rootfs..."
+if [ -d /data/luneos ]; then
+  rm -rf /data/luneos /data/halium-rootfs
+fi
 
 umount "/data"
 sync
