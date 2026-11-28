@@ -57,6 +57,7 @@ package_extract_file() {
 device_matches() {
     for prop in ro.product.vendor.device ro.lineage.device ro.product.device ro.build.product; do
         [ "$(getprop "$prop")" = "$DEVICE" ] && return 0
+        [ "$(getprop "$prop")-halium" = "$DEVICE" ] && return 0
     done
     return 1
 }
