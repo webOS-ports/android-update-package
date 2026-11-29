@@ -10,7 +10,6 @@ BLOCK=/dev/block/by-name
 SUMS=/tmp/luneos-sha256sums
 LOG=/tmp/luneos-install.log
 FAILED=/tmp/luneos-extract-failed
-BOOT_PARTITION=$BLOCK/boot$1
 
 # Writing to the fd by path works whatever its number; a shell redirect to it
 # is limited to single digits on some shells.
@@ -65,7 +64,7 @@ device_matches() {
 # The partition an image goes to. Boot partition can be overriden, and userdata has no slot.
 partition_of() {
     case $1 in
-    boot) echo "$BOOT_PARTITION" ;; 
+    boot) echo "${BOOT_PARTITION:-$BLOCK/boot$SLOT}" ;;
     userdata) echo "$BLOCK/userdata" ;;
     *) echo "$BLOCK/$1$SLOT" ;;
     esac
