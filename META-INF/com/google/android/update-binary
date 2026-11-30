@@ -46,7 +46,7 @@ die() {
 }
 
 # package_extract_file <file_name> <extract_dir> <dest_owner> <dest_group> <dest_perms>
-# exemple: package_extract_file "webos-rootfs.tar.gz" "/data" 0 0 0644
+# exemple: package_extract_file "rootfs.img.gz" "/data" 0 0 0644
 package_extract_file() {
 		unzip -o "$ZIP" $1 -d $2 2>>"$LOG" || die "cannot unpack $1 from the package"
 		chown $3:$4 $2/$1
@@ -130,6 +130,57 @@ flash_image() {
     [ "$actual" = "$SHA" ] || die "$1 does not match the package after writing"
 }
 
+is_number() {
+    case "$1" in
+        ''|*[!0-9]*) return 1 ;;
+    esac
+    return 0
+}
+
+# Free space on /data in KiB. df prints the device on a line of its own
+# when its name is long, so take the field from the end of the last line.
+# the format of the last line is:
+# [device] <1K blocks> <used blocks> <avail. blocks> <percent%> <mount>
+# so just only keep the third number with sed
+data_free_kb() {
+    df -k /data | $bb tail -n 1 | sed -E 's/^.* [0-9]+[ ]+[0-9]+[ ]+([0-9]+)[ ]+[0-9]+%.*/\1/'
+}
+
+# Decide before writing anything whether the new rootfs fits next to the old one,
+# fits only once the old one is gone, or does not fit at all. Unpacking next to
+# the old rootfs needs room for both plus the tarball, which a small /data (the
+# 5.7 GB of a 16 GB Nexus 4) does not have.
+check_space() {
+    image_info "rootfs"
+    if ! is_number "$SIZE"; then
+        ui_print "No rootfs size in the package, skipping the free space check"
+        return 0
+    fi
+    free=$(data_free_kb)
+    if ! is_number "$free"; then
+        ui_print "Could not read the free space on /data, skipping the free space check"
+        return 0
+    fi
+    # 10% on top, for the filesystem's own metadata and the estimate's error
+    need=$((SIZE + SIZE / 10))
+    old=0
+    if [ -e /data/rootfs.img ]; then
+        old=$(du -sk /data/rootfs.img | cut -f 1)
+        is_number "$old" || old=0
+    fi
+    ui_print "Space on /data: $((free / 1024)) MB free, the new rootfs needs $((need / 1024)) MB, the old one takes $((old / 1024)) MB"
+
+    if [ "$need" -le "$free" ]; then
+        return 0
+    fi
+    if [ $need -le $((free + old)) ]; then
+        ui_print "Not enough space to keep the old rootfs while unpacking, removing $target_dir first"
+        rm -rf /data/rootfs.img
+        return 0
+    fi
+    fail "Not enough space on /data even after removing the old rootfs: $((need / 1024)) MB needed, $(((free + old) / 1024)) MB available. Free up space in /data (for example /data/media) and flash again."
+}
+
 ui_print "====================================="
 ui_print "Welcome to the LuneOS RootFS Updater"
 ui_print "====================================="
@@ -147,6 +198,8 @@ SLOT=$(getprop ro.boot.slot_suffix)
 [ -n "$SLOT" ] && ui_print "Active slot: $SLOT"
 
 package_extract_file "luneos-sha256sums" "/tmp" 0 0 0755
+# note: busybox isn't used yet in this script
+package_extract_file "busybox-static" "/tmp" 0 0 0755
 
 rm -f "$LOG" "$FAILED"
 unzip -p "$ZIP" SHA256SUMS > "$SUMS" 2>"$LOG" || die "cannot read the package"
@@ -162,51 +215,65 @@ set_progress 0.100000
 
 ui_print "Mounting userdata partition if needed"
 if ! grep -q ' /data ' /proc/mounts; then
-  mount /data || /usr/bin/mount -t ext4 /dev/block/by-name/userdata /data || die "Cannot mount /data, exiting without flashing anything."
+    mount /data || /usr/bin/mount -t ext4 /dev/block/by-name/userdata /data || die "Cannot mount /data, exiting without flashing anything."
 fi
 
 set_progress 0.300000
 
 ui_print "Deploying LuneOS..."
+
 if grep -q ' /data ' /proc/mounts; then
+    ui_print "Cleanup old folder-based rootfs..."
+    if [ -d /data/luneos ]; then
+      rm -rf /data/luneos /data/halium-rootfs
+    fi
+  
+    # check available space on /data
+    check_space
+    mkdir -p /data/old-images
+
     for image in rootfs android-rootfs; do
-      rm -f /data/$image.img /data/$image.img.gz
+      to_restore="";
+      [ -e /data/$image.img ] && mv /data/$image.img /data/old-images/
       if file_in_zip "$image.img" ; then
         ui_print "Extracting: $image..."
-        unzip -o "$ZIP" $image.img -d /data 2>>"$LOG" || ui_print "cannot unpack $image from the package"
+        unzip -o "$ZIP" $image.img -d /data 2>>"$LOG" || to_restore="$image.img"
       elif file_in_zip "$image.img.gz" ; then
         ui_print "Extracting: gzipped $image..."
-        unzip -o "$ZIP" $image.img.gz -d /data 2>>"$LOG" || ui_print "cannot unpack $image from the package"
-        ui_print "Uncompressing gzipped $image..."
-        gunzip /data/$image.img.gz || ui_print "Uncompressing $image failed"
+        if unzip -o "$ZIP" $image.img.gz -d /data 2>>"$LOG" ; then
+          ui_print "Uncompressing gzipped $image..."
+          if ! gunzip /data/$image.img.gz ; then
+            ui_print "Uncompressing $image failed"
+            to_restore="$image.img"
+          fi
+        else
+          to_restore="$image.img"
+        fi
+      fi
+      if [ -n "$to_restore" ] ; then
+        if [ -f "/data/old-images/$to_restore" ]; then
+          ui_print "restoring previous $to_restore..."
+          rm -f /data/$image.img /data/$image.img.gz
+          mv /data/old-images/$image.img /data/
+        fi
+
+        # Something went very wrong here, so better not try any further
+        die "Couldn't extract rootfs properly, exiting before flashing any boot partition"
       fi
     done
 fi
 
-# USELESS ? source the shell script, so that it inherits the ui_print function
-if [ file_in_zip "webos-rootfs.tar.gz" ]; then
-  ui_print "Copying the LuneOS rootfs tarball...";
-  package_extract_file "busybox-static" "/tmp" 0 0 0755
-  package_extract_file "webos_deploy.sh" "/tmp" 0 0 0755
-  package_extract_file "webos-rootfs.tar.gz" "/data" 0 0 0644
-  . /tmp/webos_deploy.sh
-fi
 set_progress 0.700000
 
 # The boot images come last: until they are written, an interrupted install
 # leaves whatever was there before in charge of booting.
 for image in vbmeta boot init_boot; do
     file_in_zip "$image.img" || continue
-		ui_print "Flashing $image ..."
+    ui_print "Flashing $image ..."
     flash_image "$image"
 done
 
 set_progress 0.900000
-
-ui_print "Cleanup old rootfs..."
-if [ -d /data/luneos ]; then
-  rm -rf /data/luneos /data/halium-rootfs
-fi
 
 umount "/data"
 sync
