@@ -92,6 +92,12 @@ image_info() {
 # comes in pieces. A pipeline only reports its last command, so a failed unzip
 # leaves a mark instead.
 write_entry() {
+    # if the entry was already unzipped into /tmp, take it as is
+    if [ -f "/tmp/$1" ]; then
+      dd if="/tmp/$1" of="$part" bs=1048576 seek="$2" 2>>"$LOG" || die "cannot unpack $1 from the package"
+      return 0
+    fi
+  
     { unzip -p "$ZIP" "$1" 2>>"$LOG" || : > "$FAILED"; } |
         dd of="$part" bs=1048576 seek="$2" 2>>"$LOG"
     [ ! -e "$FAILED" ] || die "cannot unpack $1 from the package"
@@ -143,7 +149,7 @@ is_number() {
 # [device] <1K blocks> <used blocks> <avail. blocks> <percent%> <mount>
 # so just only keep the third number with sed
 data_free_kb() {
-    df -k /data | $bb tail -n 1 | sed -E 's/^.* [0-9]+[ ]+[0-9]+[ ]+([0-9]+)[ ]+[0-9]+%.*/\1/'
+    df -k /data | tail -n 1 | sed -E 's/^.* [0-9]+[ ]+[0-9]+[ ]+([0-9]+)[ ]+[0-9]+%.*/\1/'
 }
 
 # Decide before writing anything whether the new rootfs fits next to the old one,
@@ -162,7 +168,8 @@ check_space() {
         return 0
     fi
     # 10% on top, for the filesystem's own metadata and the estimate's error
-    need=$((SIZE + SIZE / 10))
+    SIZE_kb=$((SIZE / 1024))
+    need=$((SIZE_kb + SIZE_kb / 10))
     old=0
     if [ -e /data/rootfs.img ]; then
         old=$(du -sk /data/rootfs.img | cut -f 1)
@@ -174,11 +181,11 @@ check_space() {
         return 0
     fi
     if [ $need -le $((free + old)) ]; then
-        ui_print "Not enough space to keep the old rootfs while unpacking, removing $target_dir first"
+        ui_print "Not enough space to keep the old rootfs while unpacking, removing /data/rootfs.img first"
         rm -rf /data/rootfs.img
         return 0
     fi
-    fail "Not enough space on /data even after removing the old rootfs: $((need / 1024)) MB needed, $(((free + old) / 1024)) MB available. Free up space in /data (for example /data/media) and flash again."
+    die "Not enough space on /data even after removing the old rootfs: $((need / 1024)) MB needed, $(((free + old) / 1024)) MB available. Free up space in /data (for example /data/media) and flash again."
 }
 
 ui_print "====================================="
@@ -186,7 +193,7 @@ ui_print "Welcome to the LuneOS RootFS Updater"
 ui_print "====================================="
 
 # first, define device specific variables
-package_extract_file "machine-setup.inc" "/tmp" 0 0 0755
+package_extract_file "machine-setup.inc" "/tmp" 0 0 0644
 [ -s /tmp/machine-setup.inc ] || die "could not extract machine-setup.inc"
 source /tmp/machine-setup.inc
 
@@ -197,7 +204,7 @@ show_progress 1.000000 180
 SLOT=$(getprop ro.boot.slot_suffix)
 [ -n "$SLOT" ] && ui_print "Active slot: $SLOT"
 
-package_extract_file "luneos-sha256sums" "/tmp" 0 0 0755
+package_extract_file "luneos-sha256sums" "/tmp" 0 0 0644
 # note: busybox isn't used yet in this script
 package_extract_file "busybox-static" "/tmp" 0 0 0755
 
@@ -209,6 +216,11 @@ image_info boot || die "the package has no boot image"
 # Check everything before the first write.
 for image in vbmeta boot init_boot; do
     check_image "$image"
+done
+
+# Extract all boot images first, to avoid a failure if rootfs unpacking times out
+for image in vbmeta boot init_boot; do
+    package_extract_file "$image.img" "/tmp" 0 0 0644
 done
 
 set_progress 0.100000
@@ -268,7 +280,7 @@ set_progress 0.700000
 # The boot images come last: until they are written, an interrupted install
 # leaves whatever was there before in charge of booting.
 for image in vbmeta boot init_boot; do
-    file_in_zip "$image.img" || continue
+    file_in_zip "$image.img" || [ -f "/tmp/$image.img" ] || continue
     ui_print "Flashing $image ..."
     flash_image "$image"
 done
