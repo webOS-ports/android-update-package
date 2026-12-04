@@ -173,6 +173,40 @@ check_space() {
     fail "Not enough space on /data even after removing the old rootfs: $((need / 1024)) MB needed, $(((free + old) / 1024)) MB available. Free up space in /data (for example /data/media) and flash again."
 }
 
+# Keep a rootfs installed this way writable. The Halium initramfs bind-mounts
+# /data/halium-rootfs, a directory on the same filesystem as /data, as the root.
+# Both of the read-only remounts a read-only-rootfs image asks for are plain
+# remounts, without "bind": the initramfs's "mount -o remount,ro /halium-system"
+# when there is no /.writable_image, and systemd-remount-fs's remount of / when
+# fstab says "ro". On a bind mount such a remount makes the filesystem under it
+# read-only - all of /data, user data included, which on a Nexus 5 left the
+# first boot unable to set up /var and /home and the phone at the boot logo.
+# A rootfs flashed as its own image (rootfs.img, the fastboot packages) has a
+# filesystem of its own and is not affected; this only covers the zip install.
+make_rootfs_writable() {
+    echo "Marking $1 writable, as it shares the filesystem with /data"
+    touch $1/.writable_image
+    fstab=$1/etc/fstab
+    [ -f $fstab ] || return 0
+    # "ro" becomes "rw" in the options of the / entry; every other line,
+    # comments included, is passed through untouched.
+    $bb awk '
+        $1 !~ /^#/ && $2 == "/" {
+            n = split($4, o, ",")
+            opts = ""
+            for (i = 1; i <= n; i++)
+                opts = opts (i > 1 ? "," : "") (o[i] == "ro" ? "rw" : o[i])
+            if (opts != $4) {
+                $4 = opts
+                print
+                next
+            }
+        }
+        { print }
+    ' $fstab > $fstab.new && mv $fstab.new $fstab ||
+        echo "WARNING: could not make / read-write in $fstab"
+}
+
 deploy_luneos() {
     echo "Cleaning up left over artifacts ..."
     cleanup_artifacts
@@ -202,6 +236,8 @@ deploy_luneos() {
             rm -rf $tmp_extract-failed
         fi
     fi
+
+    make_rootfs_writable $tmp_extract
 
     echo "Removing $tarball"
     rm $tarball
