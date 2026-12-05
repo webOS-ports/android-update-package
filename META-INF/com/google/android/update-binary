@@ -156,6 +156,7 @@ data_free_kb() {
 # fits only once the old one is gone, or does not fit at all. Unpacking next to
 # the old rootfs needs room for both plus the tarball, which a small /data (the
 # 5.7 GB of a 16 GB Nexus 4) does not have.
+# Note: use toybox's expr instead of shell's artithmetics, which are limited to 32bit signed integers
 check_space() {
     image_info "rootfs"
     if ! is_number "$SIZE"; then
@@ -168,24 +169,24 @@ check_space() {
         return 0
     fi
     # 10% on top, for the filesystem's own metadata and the estimate's error
-    SIZE_kb=$((SIZE / 1024))
-    need=$((SIZE_kb + SIZE_kb / 10))
+    SIZE_kb=$(expr $SIZE / 1024)
+    need=$(expr $SIZE_kb + $SIZE_kb / 10)
     old=0
     if [ -e /data/rootfs.img ]; then
         old=$(du -sk /data/rootfs.img | cut -f 1)
         is_number "$old" || old=0
     fi
-    ui_print "Space on /data: $((free / 1024)) MB free, the new rootfs needs $((need / 1024)) MB, the old one takes $((old / 1024)) MB"
+    ui_print "Space on /data: $(expr $free / 1024) MB free, the new rootfs needs $(expr $need / 1024) MB, the old one takes $(expr $old / 1024) MB"
 
     if [ "$need" -le "$free" ]; then
         return 0
     fi
-    if [ $need -le $((free + old)) ]; then
+    if [ $need -le $(expr $free + $old) ]; then
         ui_print "Not enough space to keep the old rootfs while unpacking, removing /data/rootfs.img first"
         rm -rf /data/rootfs.img
         return 0
     fi
-    die "Not enough space on /data even after removing the old rootfs: $((need / 1024)) MB needed, $(((free + old) / 1024)) MB available. Free up space in /data (for example /data/media) and flash again."
+    die "Not enough space on /data even after removing the old rootfs: $(expr $need / 1024) MB needed, $(expr $free / 1024 + $old / 1024) MB available. Free up space in /data (for example /data/media) and flash again."
 }
 
 ui_print "====================================="
