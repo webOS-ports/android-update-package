@@ -226,8 +226,8 @@ deploy_luneos() {
             ui_print "Ran out of space with the old rootfs still in place, removing $target_dir and trying again"
             rm -rf $tmp_extract $target_dir
             extract_with $bb || fail "Ran out of space on /data while unpacking the rootfs, even with the old rootfs removed."
-        else
-            ui_print "Failed to extract LuneOS with $bb, trying the busybox of a LuneOS rootfs instead"
+        elif ! extract_with toybox; then
+            ui_print "Failed to extract LuneOS with $bb or toybox, trying the busybox of a LuneOS rootfs instead"
             # A partial unpack may already hold a working busybox
             rm -rf $tmp_extract-failed
             mv $tmp_extract $tmp_extract-failed
