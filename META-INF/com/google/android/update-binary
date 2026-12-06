@@ -92,6 +92,12 @@ image_info() {
 # comes in pieces. A pipeline only reports its last command, so a failed unzip
 # leaves a mark instead.
 write_entry() {
+    # if the entry was already unzipped into /tmp, take it as is
+    if [ -f "/tmp/$1" ]; then
+      dd if="/tmp/$1" of="$part" bs=1048576 seek="$2" 2>>"$LOG" || die "cannot unpack $1 from the package"
+      return 0
+    fi
+  
     { unzip -p "$ZIP" "$1" 2>>"$LOG" || : > "$FAILED"; } |
         dd of="$part" bs=1048576 seek="$2" 2>>"$LOG"
     [ ! -e "$FAILED" ] || die "cannot unpack $1 from the package"
@@ -135,7 +141,7 @@ ui_print "Welcome to the LuneOS RootFS Updater"
 ui_print "====================================="
 
 # first, define device specific variables
-package_extract_file "machine-setup.inc" "/tmp" 0 0 0755
+package_extract_file "machine-setup.inc" "/tmp" 0 0 0644
 [ -s /tmp/machine-setup.inc ] || die "could not extract machine-setup.inc"
 source /tmp/machine-setup.inc
 
@@ -146,7 +152,8 @@ show_progress 1.000000 180
 SLOT=$(getprop ro.boot.slot_suffix)
 [ -n "$SLOT" ] && ui_print "Active slot: $SLOT"
 
-package_extract_file "luneos-sha256sums" "/tmp" 0 0 0755
+package_extract_file "luneos-sha256sums" "/tmp" 0 0 0644
+package_extract_file "busybox-static" "/tmp" 0 0 0755
 
 rm -f "$LOG" "$FAILED"
 unzip -p "$ZIP" SHA256SUMS > "$SUMS" 2>"$LOG" || die "cannot read the package"
@@ -158,11 +165,16 @@ for image in vbmeta boot init_boot; do
     check_image "$image"
 done
 
+# Extract all boot images first, to avoid a failure if rootfs unpacking times out
+for image in vbmeta boot init_boot; do
+    package_extract_file "$image.img" "/tmp" 0 0 0644
+done
+
 set_progress 0.100000
 
 ui_print "Mounting userdata partition if needed"
 if ! grep -q ' /data ' /proc/mounts; then
-  mount /data || /usr/bin/mount -t ext4 /dev/block/by-name/userdata /data || die "Cannot mount /data, exiting without flashing anything."
+    mount /data || /usr/bin/mount -t ext4 /dev/block/by-name/userdata /data || die "Cannot mount /data, exiting without flashing anything."
 fi
 
 set_progress 0.300000
@@ -184,20 +196,14 @@ if grep -q ' /data ' /proc/mounts; then
 fi
 
 # USELESS ? source the shell script, so that it inherits the ui_print function
-if [ file_in_zip "webos-rootfs.tar.gz" ]; then
-  ui_print "Copying the LuneOS rootfs tarball...";
-  package_extract_file "busybox-static" "/tmp" 0 0 0755
   package_extract_file "webos_deploy.sh" "/tmp" 0 0 0755
-  package_extract_file "webos-rootfs.tar.gz" "/data" 0 0 0644
-  . /tmp/webos_deploy.sh
-fi
 set_progress 0.700000
 
 # The boot images come last: until they are written, an interrupted install
 # leaves whatever was there before in charge of booting.
 for image in vbmeta boot init_boot; do
-    file_in_zip "$image.img" || continue
-		ui_print "Flashing $image ..."
+    file_in_zip "$image.img" || [ -f "/tmp/$image.img" ] || continue
+    ui_print "Flashing $image ..."
     flash_image "$image"
 done
 
