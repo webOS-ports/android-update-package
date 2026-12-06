@@ -174,10 +174,20 @@ set_progress 0.100000
 
 ui_print "Mounting userdata partition if needed"
 if ! grep -q ' /data ' /proc/mounts; then
-    mount /data || /usr/bin/mount -t ext4 /dev/block/by-name/userdata /data || die "Cannot mount /data, exiting without flashing anything."
+    mount /data || \
+    /usr/bin/mount -t ext4 /dev/block/by-name/userdata /data || \
+    /usr/bin/mount -t f2fs /dev/block/by-name/userdata /data || \
+    die "Cannot mount /data, exiting without flashing anything."
 fi
 
 set_progress 0.300000
+
+# Now extract android-rootfs image, if any
+if file_in_zip "android-rootfs.img"; then
+  ui_print "Extracting Halium GSI image...";
+  rm -f /data/android-rootfs.img
+  package_extract_file "android-rootfs.img" "/data" 0 0 0644
+fi
 
 ui_print "Copying the LuneOS rootfs tarball...";
 package_extract_file "webos-rootfs.tar.gz" "/data" 0 0 0644 || die "Cannot find rootfs archive, exiting without flashing anything"
