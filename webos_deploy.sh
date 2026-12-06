@@ -170,7 +170,7 @@ check_space() {
         rm -rf $target_dir
         return 0
     fi
-    fail "Not enough space on /data even after removing the old rootfs: $((need / 1024)) MB needed, $(((free + old) / 1024)) MB available. Free up space in /data (for example /data/media) and flash again."
+    die "Not enough space on /data even after removing the old rootfs: $((need / 1024)) MB needed, $(((free + old) / 1024)) MB available. Free up space in /data (for example /data/media) and flash again."
 }
 
 # Keep a rootfs installed this way writable. The Halium initramfs bind-mounts
@@ -184,7 +184,7 @@ check_space() {
 # A rootfs flashed as its own image (rootfs.img, the fastboot packages) has a
 # filesystem of its own and is not affected; this only covers the zip install.
 make_rootfs_writable() {
-    echo "Marking $1 writable, as it shares the filesystem with /data"
+    ui_print "Marking $1 writable, as it shares the filesystem with /data"
     touch $1/.writable_image
     fstab=$1/etc/fstab
     [ -f $fstab ] || return 0
@@ -204,7 +204,7 @@ make_rootfs_writable() {
         }
         { print }
     ' $fstab > $fstab.new && mv $fstab.new $fstab ||
-        echo "WARNING: could not make / read-write in $fstab"
+        ui_print "WARNING: could not make / read-write in $fstab"
 }
 
 deploy_luneos() {
@@ -263,9 +263,7 @@ deploy_luneos() {
         rm -f /data/luneos-data/.firstboot_done
     fi
 
+    rm -rf $backup_dir
+
     ui_print "Done with deploying LuneOS!!!"
 }
-
-deploy_luneos
-
-rm -rf $backup_dir

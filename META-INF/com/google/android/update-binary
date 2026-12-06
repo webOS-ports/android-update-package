@@ -179,24 +179,13 @@ fi
 
 set_progress 0.300000
 
-ui_print "Deploying LuneOS..."
-if grep -q ' /data ' /proc/mounts; then
-    for image in rootfs android-rootfs; do
-      rm -f /data/$image.img /data/$image.img.gz
-      if file_in_zip "$image.img" ; then
-        ui_print "Extracting: $image..."
-        unzip -o "$ZIP" $image.img -d /data 2>>"$LOG" || ui_print "cannot unpack $image from the package"
-      elif file_in_zip "$image.img.gz" ; then
-        ui_print "Extracting: gzipped $image..."
-        unzip -o "$ZIP" $image.img.gz -d /data 2>>"$LOG" || ui_print "cannot unpack $image from the package"
-        ui_print "Uncompressing gzipped $image..."
-        gunzip /data/$image.img.gz || ui_print "Uncompressing $image failed"
-      fi
-    done
-fi
+ui_print "Copying the LuneOS rootfs tarball...";
+package_extract_file "webos-rootfs.tar.gz" "/data" 0 0 0644 || die "Cannot find rootfs archive, exiting without flashing anything"
+package_extract_file "webos_deploy.sh" "/tmp" 0 0 0755
+# source the shell script, so that it inherits the ui_print function
+source /tmp/webos_deploy.sh
+deploy_luneos || die "rootfs deployment failed"
 
-# USELESS ? source the shell script, so that it inherits the ui_print function
-  package_extract_file "webos_deploy.sh" "/tmp" 0 0 0755
 set_progress 0.700000
 
 # The boot images come last: until they are written, an interrupted install
