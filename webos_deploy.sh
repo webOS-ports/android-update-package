@@ -143,9 +143,11 @@ extract_with_rootfs_busybox() {
 # the old rootfs needs room for both plus the tarball, which a small /data (the
 # 5.7 GB of a 16 GB Nexus 4) does not have.
 check_space() {
-    size=$(cat $size_file 2>/dev/null)
-    if ! is_number "$size"; then
-        ui_print "No rootfs size in the package, skipping the free space check"
+    # this is not a typo: we want the uncompressed size here
+    image_info "webos-rootfs"
+    size_kb=$(expr $SIZE / 1024)
+    if ! is_number "$size_kb"; then
+        ui_print "No rootfs size_kb in the package, skipping the free space check"
         return 0
     fi
     free=$(data_free_kb)
@@ -154,7 +156,7 @@ check_space() {
         return 0
     fi
     # 10% on top, for the filesystem's own metadata and the estimate's error
-    need=$((size + size / 10))
+    need=$((size_kb + size_kb / 10))
     old=0
     if [ -d $target_dir ]; then
         old=$($bb du -sk $target_dir | $bb awk '{ print $1 }')

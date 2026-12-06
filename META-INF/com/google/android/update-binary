@@ -79,7 +79,7 @@ file_in_zip() {
 # <parts> <name>"); fails if the image is not in the package. PARTS is 0 for an
 # image stored whole.
 image_info() {
-    line=$(grep " $1\.img\$" "$SUMS") || return 1
+    line=$(grep " $1\.img\$" "$SUMS") || line=$(grep " $1\$" "$SUMS") || return 1
     SHA=${line%% *}
     line=${line#* }
     SIZE=${line%% *}
@@ -197,11 +197,6 @@ for image in vbmeta boot init_boot; do
 done
 
 set_progress 0.900000
-
-ui_print "Cleanup old rootfs..."
-if [ -d /data/luneos ]; then
-  rm -rf /data/luneos /data/halium-rootfs
-fi
 
 umount "/data"
 sync
